@@ -26,6 +26,18 @@ import createRandomPolicy from '../utils/collections/policies';
 const {FIELD} = CONST.RULES.EXPENSE_DEFAULT;
 const {TRIGGERS: TRIGGER, ACTIONS: ACTION} = CONST.RULES;
 const {EQUAL_TO, CONTAINS, AND, OR, GREATER_THAN} = CONST.SEARCH.SYNTAX_OPERATORS;
+const CURRENCY = CONST.SEARCH.SYNTAX_FILTER_KEYS.CURRENCY;
+const TAX_RATE = CONST.SEARCH.SYNTAX_FILTER_KEYS.TAX_RATE;
+const REIMBURSABLE = CONST.SEARCH.SYNTAX_FILTER_KEYS.REIMBURSABLE;
+const BILLABLE = CONST.SEARCH.SYNTAX_FILTER_KEYS.BILLABLE;
+const SUBMITTER = CONST.SEARCH.SYNTAX_FILTER_KEYS.FROM;
+const DATE = CONST.SEARCH.SYNTAX_FILTER_KEYS.DATE;
+const AMOUNT = CONST.SEARCH.SYNTAX_FILTER_KEYS.AMOUNT;
+const HAS = CONST.SEARCH.SYNTAX_FILTER_KEYS.HAS;
+const CARD_ID = CONST.SEARCH.SYNTAX_FILTER_KEYS.CARD_ID;
+const {NOT_EQUAL_TO} = CONST.SEARCH.SYNTAX_OPERATORS;
+const MERCHANT_TYPE = 'merchantType';
+const {LOWER_THAN} = CONST.SEARCH.SYNTAX_OPERATORS;
 
 const POLICY_ID = 'ABC123';
 const OTHER_POLICY_ID = 'DEF456';
@@ -215,18 +227,156 @@ describe('ExpenseDefaultRuleUtils', () => {
         });
 
         it('round trips every condition', () => {
-            // Given a form matching on all three fields
+            // Given a form matching on all four fields
             const formValues: ExpenseDefaultFormValues = {
                 merchantToMatch: 'Starbucks',
                 matchType: CONTAINS,
                 categoriesToMatch: ['Coffee'],
                 tagsToMatch: ['Team A', 'Team B'],
+                currenciesToMatch: ['USD', 'EUR'],
+                taxRatesToMatch: [TAX_KEY],
+                reimbursableToMatch: true,
+                billableToMatch: false,
+                submittersToMatch: ['12345'],
+                merchantTypesToMatch: [CONST.RULES.MERCHANT_TYPE.AIRLINES],
+                dateToMatch: '2026-01-15',
+                dateMatchType: GREATER_THAN,
                 category: 'Coffee',
             };
 
             // When the built rule is read back
             // Then the form gets the same conditions it wrote
             expect(getExpenseDefaultFormValues(buildExpenseDefaultRule(formValues, policy))).toEqual(formValues);
+        });
+
+        it('stores a boolean condition the way search spells it', () => {
+            // Given a form matching only on expenses that are reimbursable and not billable
+            const rule = buildExpenseDefaultRule({reimbursableToMatch: true, billableToMatch: false, category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then each boolean is stored as the yes/no word search uses, rather than as a JSON boolean
+            expect(rule?.filters).toEqual({
+                operator: AND,
+                left: {left: REIMBURSABLE, operator: EQUAL_TO, right: 'yes'},
+                right: {left: BILLABLE, operator: EQUAL_TO, right: 'no'},
+            });
+        });
+
+        it('keeps a false boolean condition rather than treating it as unset', () => {
+            // Given a form matching only on expenses that are not reimbursable
+            const rule = buildExpenseDefaultRule({reimbursableToMatch: false, category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then the condition survives, because false is a real match rather than a cleared field
+            expect(rule?.filters).toEqual({left: REIMBURSABLE, operator: EQUAL_TO, right: 'no'});
+        });
+
+        it('builds a rule that matches on merchant types alone', () => {
+            // Given a form whose only condition is two merchant categories
+            const rule = buildExpenseDefaultRule({merchantTypesToMatch: [CONST.RULES.MERCHANT_TYPE.AIRLINES, CONST.RULES.MERCHANT_TYPE.HOTELS], category: 'Travel'}, policy);
+
+            // When its filters are read
+            // Then they are ORed on the rules engine's own merchant type key, which search has no equivalent for
+            expect(rule?.filters).toEqual({left: MERCHANT_TYPE, operator: EQUAL_TO, right: ['airlines', 'hotels']});
+        });
+
+        it('compares the expense date with the operator the picker chose', () => {
+            // Given a form matching on expenses dated before a day
+            const rule = buildExpenseDefaultRule({dateToMatch: '2026-01-15', dateMatchType: LOWER_THAN, category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then the date carries the chosen operator rather than defaulting to an equality match
+            expect(rule?.filters).toEqual({left: DATE, operator: LOWER_THAN, right: '2026-01-15'});
+        });
+
+        it('defaults an unset date match type to matching the day itself', () => {
+            // Given a form with a date but no match type, which is what the picker leaves behind
+            const rule = buildExpenseDefaultRule({dateToMatch: '2026-01-15', category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then the date is compared for equality, which is the On option the picker preselects
+            expect(rule?.filters).toEqual({left: DATE, operator: EQUAL_TO, right: '2026-01-15'});
+        });
+
+        it('compares the expense amount with the operator the picker chose', () => {
+            // Given a form matching on expenses over an amount
+            const rule = buildExpenseDefaultRule({amountToMatch: '3000', amountMatchType: GREATER_THAN, category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then the amount carries the chosen operator rather than defaulting to an equality match
+            expect(rule?.filters).toEqual({left: AMOUNT, operator: GREATER_THAN, right: '3000'});
+        });
+
+        it('keeps a zero amount condition rather than reading it as a cleared field', () => {
+            // Given a form matching on expenses over nothing, which is every expense that costs something
+            const rule = buildExpenseDefaultRule({amountToMatch: '0', amountMatchType: GREATER_THAN, category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then the comparison survives, because zero is an amount rather than an empty input
+            expect(rule?.filters).toEqual({left: AMOUNT, operator: GREATER_THAN, right: '0'});
+        });
+
+        it('defaults an unset amount match type to matching the amount itself', () => {
+            // Given a form with an amount but no match type, which is what the picker leaves behind
+            const rule = buildExpenseDefaultRule({amountToMatch: '3000', category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then the amount is compared for equality, which is the Equal to option the picker preselects
+            expect(rule?.filters).toEqual({left: AMOUNT, operator: EQUAL_TO, right: '3000'});
+        });
+
+        it("matches on expenses missing a part when the picker chose doesn't have", () => {
+            // Given a form matching on expenses that carry no receipt
+            const rule = buildExpenseDefaultRule({hasToMatch: ['receipt'], hasMatchType: NOT_EQUAL_TO, category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then the check is negated rather than defaulting to a presence match
+            expect(rule?.filters).toEqual({left: HAS, operator: NOT_EQUAL_TO, right: ['receipt']});
+        });
+
+        it('defaults an unset has match type to requiring the part to be present', () => {
+            // Given a form listing parts but no match type, which is what the picker leaves behind
+            const rule = buildExpenseDefaultRule({hasToMatch: ['receipt', 'tag'], category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then the parts are required, which is the Has option the picker preselects
+            expect(rule?.filters).toEqual({left: HAS, operator: EQUAL_TO, right: ['receipt', 'tag']});
+        });
+
+        it('builds a rule that matches on the cards an expense was paid with', () => {
+            // Given a form matching on two of the workspace's cards
+            const rule = buildExpenseDefaultRule({cardsToMatch: ['11111', '22222'], category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then both card IDs sit on one comparison, which the engine matches as an OR
+            expect(rule?.filters).toEqual({left: CARD_ID, operator: EQUAL_TO, right: ['11111', '22222']});
+        });
+
+        it('builds a rule that matches on a submitter alone', () => {
+            // Given a form whose only condition is who submitted the expense
+            const rule = buildExpenseDefaultRule({submittersToMatch: ['12345', '67890'], category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then the submitters are ORed on the `from` key, which is what search uses for the submitter
+            expect(rule?.filters).toEqual({left: SUBMITTER, operator: EQUAL_TO, right: ['12345', '67890']});
+        });
+
+        it('builds a rule that matches on a tax rate alone', () => {
+            // Given a form whose only condition is a tax rate
+            const rule = buildExpenseDefaultRule({taxRatesToMatch: [TAX_KEY], category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then the single tax rate condition is the whole tree
+            expect(rule?.filters).toEqual({left: TAX_RATE, operator: EQUAL_TO, right: [TAX_KEY]});
+        });
+
+        it('builds a rule that matches on a currency alone', () => {
+            // Given a form whose only condition is a currency
+            const rule = buildExpenseDefaultRule({currenciesToMatch: ['USD'], category: 'Coffee'}, policy);
+
+            // When its filters are read
+            // Then the single currency condition is the whole tree, ORing the values it was given
+            expect(rule?.filters).toEqual({left: CURRENCY, operator: EQUAL_TO, right: ['USD']});
         });
     });
 
@@ -249,11 +399,22 @@ describe('ExpenseDefaultRuleUtils', () => {
             expect(getExpenseDefaultFormValues(buildExpenseDefaultRule(formValues, policy))).toEqual(formValues);
         });
 
-        it('leaves out an amount of zero, which is not a default', () => {
-            // Given a rule whose amount was cleared
-            // When it is built
-            // Then nothing is set, so the rule has no default and is not built
-            expect(buildExpenseDefaultRule({merchantToMatch: 'Starbucks', amount: '0'}, policy)).toBeUndefined();
+        it('stores an amount of zero, which is a default like any other', () => {
+            // Given a rule setting the amount to nothing at all, which is how an admin zeroes an expense out
+            const rule = buildExpenseDefaultRule({merchantToMatch: 'Starbucks', amount: '0'}, policy);
+
+            // When the action is read
+            // Then zero is stored rather than dropped, and it is not negated into -0
+            expect(Object.values(rule?.actions ?? {})).toEqual([{name: ACTION.SET, field: FIELD.AMOUNT, value: 0}]);
+        });
+
+        it('round trips an amount of zero', () => {
+            // Given a rule setting the amount to zero
+            const formValues: ExpenseDefaultFormValues = {merchantToMatch: 'Starbucks', matchType: CONTAINS, amount: '0'};
+
+            // When it is read back
+            // Then the editor still opens it and shows the zero, rather than treating it as a rule it cannot represent
+            expect(getExpenseDefaultFormValues(buildExpenseDefaultRule(formValues, policy))).toEqual(formValues);
         });
 
         it('is read-only for a rule that sets a credit', () => {
@@ -277,6 +438,7 @@ describe('ExpenseDefaultRuleUtils', () => {
                 merchants: [{value: 'Starbucks', isExactMatch: false}],
                 categories: ['Coffee', 'Travel'],
                 tags: ['Team A'],
+                others: [],
             });
         });
 
@@ -297,6 +459,7 @@ describe('ExpenseDefaultRuleUtils', () => {
                 ],
                 categories: [],
                 tags: [],
+                others: [],
             });
         });
 
@@ -317,14 +480,26 @@ describe('ExpenseDefaultRuleUtils', () => {
 
             // When it is summarized
             // Then nothing is reported, rather than the code being labelled as a merchant
-            expect(getExpenseDefaultConditionSummary(filters)).toEqual({merchants: [], categories: [], tags: []});
+            expect(getExpenseDefaultConditionSummary(filters)).toEqual({merchants: [], categories: [], tags: [], others: []});
+        });
+
+        it('groups a condition the table has no column of its own for', () => {
+            // Given a rule matching on a currency and an amount, neither of which has a named group
+            const rule = buildExpenseDefaultRule({currenciesToMatch: ['GBP'], amountToMatch: '3000', amountMatchType: GREATER_THAN, category: 'Coffee'}, policy);
+
+            // When its conditions are summarized
+            // Then both come back with the operator they carry, so the table can word each one
+            expect(getExpenseDefaultConditionSummary(rule?.filters).others).toEqual([
+                {field: CURRENCY, operator: EQUAL_TO, values: ['GBP']},
+                {field: AMOUNT, operator: GREATER_THAN, values: ['3000']},
+            ]);
         });
 
         it('reports nothing for a rule with no filters', () => {
             // Given a rule whose filters never loaded
             // When it is summarized
             // Then every field is empty
-            expect(getExpenseDefaultConditionSummary(undefined)).toEqual({merchants: [], categories: [], tags: []});
+            expect(getExpenseDefaultConditionSummary(undefined)).toEqual({merchants: [], categories: [], tags: [], others: []});
         });
     });
 
@@ -381,6 +556,11 @@ describe('ExpenseDefaultRuleUtils', () => {
                 },
             ],
             ['a condition on an operator the form has no control for', {filters: {left: FIELD.CATEGORY, operator: CONTAINS, right: 'Coffee'}}],
+            ['a currency condition the picker cannot express, which only ever selects whole currencies', {filters: {left: CURRENCY, operator: CONTAINS, right: ['USD']}}],
+            ['a boolean condition whose value is neither yes nor no', {filters: {left: REIMBURSABLE, operator: EQUAL_TO, right: 'true'}}],
+            ['a boolean condition carrying more than one value', {filters: {left: BILLABLE, operator: EQUAL_TO, right: ['yes', 'no']}}],
+            ['a date range, which needs two comparisons on one field', {filters: {left: DATE, operator: CONST.SEARCH.SYNTAX_OPERATORS.RANGE, right: '2026-01-01'}}],
+            ['an amount range, which needs two comparisons on one field', {filters: {left: AMOUNT, operator: CONST.SEARCH.SYNTAX_OPERATORS.RANGE, right: '3000'}}],
             ['a filter on a field the form has no input for', {filters: {left: CONST.SEARCH.SYNTAX_FILTER_KEYS.MCC, operator: EQUAL_TO, right: '5812'}}],
             ['an operator the form has no control for', {filters: {left: FIELD.MERCHANT, operator: GREATER_THAN, right: 'Starbucks'}}],
             ['a list of merchants, which the form has one input for', {filters: {left: FIELD.MERCHANT, operator: OR, right: ['Starbucks', 'Costa']}}],
@@ -754,17 +934,19 @@ describe('ExpenseDefaultRuleUtils', () => {
     });
     describe('getCategoryOnlyExpenseDefaultTaxID', () => {
         const policyID = '1';
-        const buildRule = (filters: RuleFilterNode): Rule => ({
+        const buildRule = (filters: RuleFilterNode, taxID = 'id_TAX_RATE_1', created?: string, priority?: number): Rule => ({
             scope: CONST.RULES.SCOPE.POLICY,
             scopeID: policyID,
             triggers: toIndexMap([CONST.RULES.TRIGGERS.CREATE_TRANSACTION]),
             filters,
+            created,
+            priority,
             actions: toIndexMap([
                 {
                     name: CONST.RULES.ACTIONS.SET,
                     field: CONST.RULES.EXPENSE_DEFAULT.FIELD.TAX,
                     // eslint-disable-next-line @typescript-eslint/naming-convention
-                    value: {field_id_TAX: {externalID: 'id_TAX_RATE_1'}},
+                    value: {field_id_TAX: {externalID: taxID}},
                 },
             ]),
         });
@@ -786,6 +968,73 @@ describe('ExpenseDefaultRuleUtils', () => {
             // Then both get the rule's rate, because the rules engine reads the values as alternatives
             expect(getCategoryOnlyExpenseDefaultTaxID(rules, policyID, 'Travel')).toBe('id_TAX_RATE_1');
             expect(getCategoryOnlyExpenseDefaultTaxID(rules, policyID, 'Meals')).toBe('id_TAX_RATE_1');
+        });
+
+        it('takes the newest rule whichever order the collection happens to list two rules for the category in', () => {
+            // Given two rules on the same category, created a day apart and setting different rates
+            const categoryFilter = {left: 'category', operator: CONST.SEARCH.SYNTAX_OPERATORS.EQUAL_TO, right: ['Travel']} satisfies RuleFilterNode;
+            const older = buildRule(categoryFilter, 'id_TAX_RATE_1', '2026-01-01T00:00:00Z');
+            const newer = buildRule(categoryFilter, 'id_TAX_RATE_2', '2026-01-02T00:00:00Z');
+
+            // When the rate is resolved from a collection listing the newer one first, and from one listing the older one first
+            const newerFirst = getCategoryOnlyExpenseDefaultTaxID({[`${ONYXKEYS.COLLECTION.RULE}2`]: newer, [`${ONYXKEYS.COLLECTION.RULE}1`]: older}, policyID, 'Travel');
+            const olderFirst = getCategoryOnlyExpenseDefaultTaxID({[`${ONYXKEYS.COLLECTION.RULE}1`]: older, [`${ONYXKEYS.COLLECTION.RULE}2`]: newer}, policyID, 'Travel');
+
+            // Then the newer rule's rate wins both times, because the engine applies the older one first and the
+            // newer one writes over it, and the rate does not depend on the order the response arrived in
+            expect(newerFirst).toBe('id_TAX_RATE_2');
+            expect(olderFirst).toBe('id_TAX_RATE_2');
+        });
+
+        it('applies a rule that carries no age after one that does', () => {
+            // Given two rules on the same category, one of them stored without a created timestamp
+            const categoryFilter = {left: 'category', operator: CONST.SEARCH.SYNTAX_OPERATORS.EQUAL_TO, right: ['Travel']} satisfies RuleFilterNode;
+            const aged = buildRule(categoryFilter, 'id_TAX_RATE_1', '2026-01-01T00:00:00Z');
+            const ageless = buildRule(categoryFilter, 'id_TAX_RATE_2');
+
+            // When the rate is resolved from a collection listing the ageless one first
+            const taxID = getCategoryOnlyExpenseDefaultTaxID({[`${ONYXKEYS.COLLECTION.RULE}2`]: ageless, [`${ONYXKEYS.COLLECTION.RULE}1`]: aged}, policyID, 'Travel');
+
+            // Then the ageless rule's rate wins, because an unknown age does not predate anything and so is applied
+            // last, over the rate the aged rule set
+            expect(taxID).toBe('id_TAX_RATE_2');
+        });
+
+        it('keeps the rate an earlier rule set when a later rule on the same category sets no tax', () => {
+            // Given an older rule setting a tax on the category and a newer one setting only its billable flag
+            const categoryFilter = {left: 'category', operator: CONST.SEARCH.SYNTAX_OPERATORS.EQUAL_TO, right: ['Travel']} satisfies RuleFilterNode;
+            const taxed = buildRule(categoryFilter, 'id_TAX_RATE_1', '2026-01-01T00:00:00Z');
+            const billableAction: ExpenseDefaultAction = {name: CONST.RULES.ACTIONS.SET, field: CONST.RULES.EXPENSE_DEFAULT.FIELD.BILLABLE, value: true};
+            const untaxed: Rule = {
+                scope: CONST.RULES.SCOPE.POLICY,
+                scopeID: policyID,
+                triggers: toIndexMap([CONST.RULES.TRIGGERS.CREATE_TRANSACTION]),
+                filters: categoryFilter,
+                created: '2026-01-02T00:00:00Z',
+                actions: toIndexMap([billableAction]),
+            };
+
+            // When the rate is resolved
+            const taxID = getCategoryOnlyExpenseDefaultTaxID({[`${ONYXKEYS.COLLECTION.RULE}1`]: taxed, [`${ONYXKEYS.COLLECTION.RULE}2`]: untaxed}, policyID, 'Travel');
+
+            // Then the older rule's rate stands, because the engine writes each field the rules set and the newer
+            // rule sets no tax to write over it
+            expect(taxID).toBe('id_TAX_RATE_1');
+        });
+
+        it('takes the rule the backend applies last when a migrated rule outranks a newer one', () => {
+            // Given a category tax default migrated from the old policy rules, which carries the higher priority the
+            // migration gives it, and a newer rule on the same category written by the merchant rule editor
+            const categoryFilter = {left: 'category', operator: CONST.SEARCH.SYNTAX_OPERATORS.EQUAL_TO, right: ['Travel']} satisfies RuleFilterNode;
+            const migrated = buildRule(categoryFilter, 'id_TAX_RATE_1', '2026-01-01T00:00:00Z', 40000);
+            const newer = buildRule(categoryFilter, 'id_TAX_RATE_2', '2026-01-02T00:00:00Z', CONST.RULES.EXPENSE_DEFAULT.PRIORITY);
+
+            // When the rate is resolved
+            const taxID = getCategoryOnlyExpenseDefaultTaxID({[`${ONYXKEYS.COLLECTION.RULE}1`]: migrated, [`${ONYXKEYS.COLLECTION.RULE}2`]: newer}, policyID, 'Travel');
+
+            // Then the migrated rule's rate wins despite being the older of the two, because the backend orders by
+            // priority before age and so applies it last
+            expect(taxID).toBe('id_TAX_RATE_1');
         });
 
         it('ignores a rule that matches every category except this one', () => {

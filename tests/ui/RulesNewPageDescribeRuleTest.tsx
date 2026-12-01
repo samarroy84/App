@@ -1,6 +1,7 @@
 import {act, fireEvent, render, screen} from '@testing-library/react-native';
 
 import usePolicy from '@hooks/usePolicy';
+import useScrollOnKeyboardReopen from '@hooks/useScrollOnKeyboardReopen';
 
 import {openPolicyCategoriesPage} from '@libs/actions/Policy/Category';
 import * as API from '@libs/API';
@@ -32,7 +33,10 @@ import {translateLocal} from '../utils/TestHelper';
 import waitForBatchedUpdatesWithAct from '../utils/waitForBatchedUpdatesWithAct';
 
 let mockPrompt = '';
-const mockScrollTo = jest.fn();
+const mockScrollToEnd = jest.fn();
+const mockScrollWithKeyboard = jest.fn();
+
+jest.mock('@hooks/useKeyboardDrivenScroll', () => () => mockScrollWithKeyboard);
 
 jest.mock('@react-navigation/native', () => {
     const actualNavigation = jest.requireActual<typeof ReactNavigationNative>('@react-navigation/native');
@@ -54,6 +58,7 @@ jest.mock('@hooks/useLocalize', () =>
     })),
 );
 jest.mock('@hooks/usePolicy', () => jest.fn());
+jest.mock('@hooks/useScrollOnKeyboardReopen', () => jest.fn(() => jest.fn()));
 jest.mock('@hooks/useTheme', () => jest.fn(() => ({icon: '#000'})));
 jest.mock('@components/Icon', () => () => null);
 jest.mock('@libs/actions/Policy/Category', () => ({
@@ -101,15 +106,6 @@ jest.mock('@components/Text', () => {
     const {Text} = jest.requireActual<{Text: React.ComponentType<{children?: React.ReactNode}>}>('react-native');
     return ({children}: {children: React.ReactNode}) => ReactModule.createElement(Text, null, children);
 });
-jest.mock('@components/MenuItem', () => {
-    const ReactModule = jest.requireActual<typeof React>('react');
-    const {Pressable, Text} = jest.requireActual<{
-        Pressable: React.ComponentType<{accessibilityLabel?: string; accessibilityRole?: string; onPress?: () => void; children?: React.ReactNode}>;
-        Text: React.ComponentType<{children?: React.ReactNode}>;
-    }>('react-native');
-    return ({title, onPress}: {title: string; onPress: () => void}) =>
-        ReactModule.createElement(Pressable, {accessibilityLabel: title, accessibilityRole: 'button', onPress}, ReactModule.createElement(Text, null, title));
-});
 jest.mock('@components/Button', () => {
     const ReactModule = jest.requireActual<typeof React>('react');
     const {Pressable, Text} = jest.requireActual<{
@@ -140,9 +136,9 @@ jest.mock('@components/Form/FormProvider', () => {
         children: React.ReactNode;
         onSubmit: (values: {prompt: string}) => void;
         submitButtonText: string;
-        ref: React.Ref<{scrollTo: (y: number) => void}>;
+        ref: React.Ref<{scrollToEnd: () => void}>;
     }) {
-        ReactModule.useImperativeHandle(ref, () => ({scrollTo: mockScrollTo}));
+        ReactModule.useImperativeHandle(ref, () => ({scrollToEnd: mockScrollToEnd}));
         return ReactModule.createElement(
             ReactModule.Fragment,
             null,
@@ -243,7 +239,7 @@ describe('New rule describe section', () => {
         ];
         expect(options).toHaveLength(expectedOptionNames.length);
         for (const [index, name] of expectedOptionNames.entries()) {
-            expect(options.at(index)).toHaveAccessibleName(name);
+            expect(options.at(index)).toHaveAccessibleName(`${name}, ${name}Description`);
         }
 
         // And the describe section follows, with its own submit button
@@ -275,8 +271,22 @@ describe('New rule describe section', () => {
         // When the admin taps the describe box, which opens the keyboard
         fireEvent(input, 'focus');
 
-        // Then the form scrolls to the top of the box, because iOS and Android do not scroll it above the keyboard
-        expect(mockScrollTo).toHaveBeenCalledWith(420);
+        // Then the box top goes to the keyboard-driven scroll, because iOS and Android do not scroll it above the keyboard
+        expect(mockScrollWithKeyboard).toHaveBeenCalledWith(420);
+    });
+
+    it('scrolls to the describe box after a drag when the keyboard reopens without a new focus', async () => {
+        // Given a Describe input below the templates with the reopen callback registered
+        await renderRulesNewPage();
+        const input = screen.getByLabelText('workspace.rules.newRule.describeRuleInputLabel');
+        fireEvent(input, 'layout', {nativeEvent: {layout: {x: 0, y: 420, width: 300, height: 96}}});
+        const scrollToInput = jest.mocked(useScrollOnKeyboardReopen).mock.lastCall?.[1];
+
+        // When the hook reports that Android reopened the keyboard, which sends no focus event
+        act(() => scrollToInput?.(false));
+
+        // Then the box top goes to the keyboard-driven scroll, and a drag since the focus doesn't cancel it
+        expect(mockScrollWithKeyboard).toHaveBeenCalledWith(420, {shouldIgnoreEarlierDrag: true});
     });
 
     it('hides the describe section when New rule opens for a category', async () => {
@@ -469,6 +479,25 @@ describe('New rule describe section', () => {
         expect(screen.getByText('workspace.rules.newRule.impossible.quotedSuggestion Comment on the report when it is submitted')).toBeOnTheScreen();
         expect(Navigation.navigate).not.toHaveBeenCalled();
         expect(await getOnyxValue(ONYXKEYS.FORMS.ADD_AGENT_RULE_FORM_DRAFT)).toBeUndefined();
+    });
+
+    it('scrolls to the refusal so that the keyboard does not cover it', async () => {
+        // Given an admin who described something that neither a rule nor an agent rule can do, with the keyboard still open
+        await renderRulesNewPage();
+        const {generationID} = describeRule(writeSpy, 'Text the approver when a report is submitted');
+        expect(mockScrollToEnd).not.toHaveBeenCalled();
+
+        // When Concierge refuses it
+        await answerGeneration({
+            generationID,
+            state: CONST.GENERATED_RULE.STATE.IMPOSSIBLE,
+            reason: CONST.GENERATED_RULE.IMPOSSIBLE_REASON.NO_CAPABILITY,
+            explanation: 'Rules cannot send text messages.',
+            suggestedPrompt: 'Comment on the report when it is submitted',
+        });
+
+        // Then the form scrolls to its end, because the refusal and its buttons show below the input, under the keyboard
+        expect(mockScrollToEnd).toHaveBeenCalledTimes(1);
     });
 
     it('drafts the refused description as an agent rule when the admin taps Create anyway', async () => {

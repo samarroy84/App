@@ -20,7 +20,7 @@ import Tab from '@libs/actions/Tab';
 import {getDecodedCategoryName} from '@libs/CategoryUtils';
 import {getExpenseDefaultFormValues, getPolicyExpenseDefaultRules} from '@libs/ExpenseDefaultRuleUtils';
 import type {ExpenseDefaultFormValues} from '@libs/ExpenseDefaultRuleUtils';
-import {findDuplicate, generateColumnNames} from '@libs/importSpreadsheetUtils';
+import {findDuplicateColumnLabel, generateColumnNames} from '@libs/importSpreadsheetUtils';
 import Navigation from '@libs/Navigation/Navigation';
 import type {PlatformStackScreenProps} from '@libs/Navigation/PlatformStackNavigation/types';
 import type {SettingsNavigatorParamList} from '@libs/Navigation/types';
@@ -40,7 +40,6 @@ import type SCREENS from '@src/SCREENS';
 import type {ImportedSpreadsheet, Policy, PolicyCategories, PolicyVendors, Rule} from '@src/types/onyx';
 import type {ImportFinalModal} from '@src/types/onyx/ImportedSpreadsheet';
 import type {Errors} from '@src/types/onyx/OnyxCommon';
-import isLoadingOnyxValue from '@src/types/utils/isLoadingOnyxValue';
 
 import type {OnyxCollection, OnyxEntry} from 'react-native-onyx';
 
@@ -71,6 +70,19 @@ function getRuleContentKey(formValues: Partial<ExpenseDefaultFormValues>): strin
         // that matches on more than the row does is a different rule.
         formValues.categoriesToMatch ?? [],
         formValues.tagsToMatch ?? [],
+        formValues.currenciesToMatch ?? [],
+        formValues.taxRatesToMatch ?? [],
+        formValues.submittersToMatch ?? [],
+        formValues.merchantTypesToMatch ?? [],
+        formValues.dateToMatch ?? null,
+        formValues.dateMatchType ?? null,
+        formValues.amountToMatch ?? null,
+        formValues.amountMatchType ?? null,
+        formValues.hasToMatch ?? [],
+        formValues.hasMatchType ?? null,
+        formValues.cardsToMatch ?? [],
+        formValues.reimbursableToMatch ?? null,
+        formValues.billableToMatch ?? null,
         formValues.merchant ?? '',
         formValues.category ?? '',
         formValues.tag ?? '',
@@ -309,7 +321,7 @@ type ImportedMerchantRulesPageProps = PlatformStackScreenProps<SettingsNavigator
 
 function ImportedMerchantRulesPage({route}: ImportedMerchantRulesPageProps) {
     const {translate} = useLocalize();
-    const [spreadsheet, spreadsheetMetadata] = useOnyx(ONYXKEYS.IMPORTED_SPREADSHEET);
+    const [spreadsheet] = useOnyx(ONYXKEYS.IMPORTED_SPREADSHEET);
     const [isImportingRules, setIsImportingRules] = useState(false);
     const {containsHeader = true} = spreadsheet ?? {};
     const [isValidationEnabled, setIsValidationEnabled] = useState(false);
@@ -390,11 +402,10 @@ function ImportedMerchantRulesPage({route}: ImportedMerchantRulesPageProps) {
         if (!hasMerchantFilterColumn || !hasActionColumn) {
             errors.required = translate('spreadsheet.importMerchantRulesRequiredColumns');
         } else {
-            const duplicate = findDuplicate(columns);
-            const duplicateColumn = columnRoles.find((role) => role.value === duplicate);
+            const duplicate = findDuplicateColumnLabel(columns, columnRoles);
 
-            if (duplicateColumn) {
-                errors.duplicates = translate('spreadsheet.singleFieldMultipleColumns', duplicateColumn.text);
+            if (duplicate) {
+                errors.duplicates = translate('spreadsheet.singleFieldMultipleColumns', duplicate);
             } else {
                 errors = {};
             }
@@ -459,10 +470,6 @@ function ImportedMerchantRulesPage({route}: ImportedMerchantRulesPageProps) {
         }
         closeImportPageAndModal();
     };
-
-    if (!spreadsheet && isLoadingOnyxValue(spreadsheetMetadata)) {
-        return null;
-    }
 
     const spreadsheetColumns = spreadsheet?.data;
 

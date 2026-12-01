@@ -1,4 +1,4 @@
-import AmountForm from '@components/AmountForm';
+import AmountFormInline from '@components/AmountFormAdapters/AmountFormInline';
 import FormProvider from '@components/Form/FormProvider';
 import InputWrapper from '@components/Form/InputWrapper';
 import type {FormOnyxValues} from '@components/Form/types';
@@ -48,8 +48,8 @@ function AddAmountPage({route}: AddAmountPageProps) {
     const goBack = () => Navigation.goBack(backToRoute);
 
     const onSubmit = ({amount}: FormOnyxValues<typeof ONYXKEYS.FORMS.MERCHANT_RULE_FORM>) => {
-        const amountInCents = amount ? convertToBackendAmount(Number(amount)) : 0;
-        updateDraftMerchantRule({amount: amountInCents ? String(amountInCents) : ''});
+        // An empty input clears the default, which is not the same as a default of zero.
+        updateDraftMerchantRule({amount: amount ? String(convertToBackendAmount(Number(amount))) : ''});
         goBack();
     };
 
@@ -73,14 +73,12 @@ function AddAmountPage({route}: AddAmountPageProps) {
             >
                 <View style={styles.mb5}>
                     <InputWrapper
-                        InputComponent={AmountForm}
+                        InputComponent={AmountFormInline}
                         inputID={MERCHANT_RULE_INPUT_IDS.AMOUNT}
                         label={translate('iou.amount')}
                         currency={currency}
                         defaultValue={defaultValue}
-                        isCurrencyPressable={false}
                         ref={inputCallbackRef}
-                        displayAsTextInput
                     />
                 </View>
             </FormProvider>

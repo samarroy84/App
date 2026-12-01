@@ -8,10 +8,16 @@ import type {OnyxInputOrEntry, Policy} from '@src/types/onyx';
 import type {OnyxEntry} from 'react-native-onyx';
 import type {TupleToUnion, ValueOf} from 'type-fest';
 
-import {isArchivedPolicy, isControlPolicy, isSubmitPolicy} from './policyType';
+import {isArchivedPolicy, isControlPolicy, isGroupPolicy, isSubmitPolicy} from './policyType';
 
 type PolicyFeature = ValueOf<typeof CONST.POLICY.POLICY_FEATURE>;
 type PolicyFeatureAccess = ValueOf<typeof CONST.POLICY.POLICY_FEATURE_ACCESS>;
+
+type WorkspaceLeaveRestrictions = {
+    isLoadingPreferredPolicy: boolean;
+    isRestrictedToPreferredPolicy: boolean;
+    preferredPolicyID: string | undefined;
+};
 
 /**
  * Checks if the current user is an admin of the policy.
@@ -38,6 +44,15 @@ const isPolicyAuditor = (policy: OnyxInputOrEntry<Policy>, login?: string, shoul
  * on that.
  */
 const isPolicyOwner = (policy: OnyxInputOrEntry<Pick<Policy, 'ownerAccountID'>>, accountID: number | undefined): boolean => !!accountID && policy?.ownerAccountID === accountID;
+
+/** A domain can mandate membership in its preferred workspace, so wait for restrictions before allowing departure. */
+function canLeaveWorkspace(
+    policy: OnyxInputOrEntry<Policy>,
+    accountID: number | undefined,
+    {isLoadingPreferredPolicy, isRestrictedToPreferredPolicy, preferredPolicyID}: WorkspaceLeaveRestrictions,
+): boolean {
+    return !!policy && !isLoadingPreferredPolicy && !isArchivedPolicy(policy) && !isPolicyOwner(policy, accountID) && (policy.id !== preferredPolicyID || !isRestrictedToPreferredPolicy);
+}
 
 /**
  * Whether a room member's own policy role protects them from being removed from a policy expense chat.
@@ -206,11 +221,6 @@ function canMemberAssignRole(policy: OnyxInputOrEntry<Policy>, login: string, ro
         return false;
     }
 
-    // Approve-only role assignment is temporarily disabled.
-    if (role === CONST.POLICY.ROLE.APPROVE_ONLY) {
-        return false;
-    }
-
     const isCorporatePolicy = policy?.type === CONST.POLICY.TYPE.CORPORATE;
     if (isControlPolicyOnlyRole(role) && !isCorporatePolicy) {
         return false;
@@ -233,14 +243,14 @@ function canMemberAssignRole(policy: OnyxInputOrEntry<Policy>, login: string, ro
  * because neither is assignable through the role selector.
  */
 const SELECTABLE_ROLES = [
+    CONST.POLICY.ROLE.CARD_ADMIN,
+    CONST.POLICY.ROLE.PAYMENTS_ADMIN,
+    CONST.POLICY.ROLE.PEOPLE_ADMIN,
     CONST.POLICY.ROLE.ADMIN,
+    CONST.POLICY.ROLE.APPROVE_ONLY,
     CONST.POLICY.ROLE.AUDITOR,
     CONST.POLICY.ROLE.GUEST,
-    CONST.POLICY.ROLE.CARD_ADMIN,
-    CONST.POLICY.ROLE.PEOPLE_ADMIN,
-    CONST.POLICY.ROLE.PAYMENTS_ADMIN,
     CONST.POLICY.ROLE.USER,
-    CONST.POLICY.ROLE.APPROVE_ONLY,
 ] as const;
 
 /**
@@ -332,6 +342,15 @@ function canCreateExpensesOnPolicy(policy: OnyxInputOrEntry<Policy>, login?: str
     return canRoleCreateExpenses(getPolicyRole(policy, login, false) ?? policy?.role);
 }
 
+function canCreateRoomsOnPolicy(policy: OnyxInputOrEntry<Policy>, login: string): boolean {
+    return canMemberWrite(policy, login, CONST.POLICY.POLICY_FEATURE.ROOMS);
+}
+
+/** Whether the submitter's role lets them submit their own report. Non-group policies always allow it. */
+function canSubmitOwnReportOnPolicy(policy: OnyxInputOrEntry<Policy>, submitterLogin?: string): boolean {
+    return !isGroupPolicy(policy) || canCreateExpensesOnPolicy(policy, submitterLogin);
+}
+
 /** Check if the passed employee is an approver in the policy's employeeList */
 function isPolicyApprover(policy: OnyxInputOrEntry<Policy>, employeeLogin: string) {
     if (policy?.approver === employeeLogin) {
@@ -400,9 +419,18 @@ function canEditWorkspaceSettings(policy: OnyxInputOrEntry<Policy>, login?: stri
     return isPolicyAdmin(policy, login) || (isSubmitPolicy(policy) && isPolicyEditor(policy, login));
 }
 
+/**
+ * Whether the current user can choose which categories the members they're inviting can use. Only workspace admins
+ * can, so People Admins don't get the option, and only on Control workspaces with categories enabled.
+ */
+function canSetInvitedMembersCategoryVisibility(policy: OnyxEntry<Policy>): boolean {
+    return isPolicyAdmin(policy) && isControlPolicy(policy) && !!policy?.areCategoriesEnabled;
+}
+
 export {
     isPolicyAdmin,
     isPolicyOwner,
+    canLeaveWorkspace,
     POLICY_ROLE_RANKING,
     isRoomMemberProtectedByPolicyRole,
     isControlPolicyOnlyRole,
@@ -418,6 +446,8 @@ export {
     canRolePay,
     canRoleCreateExpenses,
     canCreateExpensesOnPolicy,
+    canCreateRoomsOnPolicy,
+    canSubmitOwnReportOnPolicy,
     PAYER_ROLES,
     isPolicyApprover,
     getPolicyApproverLogins,
@@ -427,6 +457,7 @@ export {
     isAdminOfCardEnabledPolicy,
     isPolicyEmployee,
     canEditWorkspaceSettings,
+    canSetInvitedMembersCategoryVisibility,
 };
 
 export type {PolicyFeature, PolicyFeatureAccess};

@@ -67,7 +67,7 @@ function AddTagToMatchPage({route}: AddTagToMatchPageProps) {
     const tagItems: TagListItem[] = [];
     const seenTagNames = new Set<string>();
     for (const tagList of policyTagLists) {
-        for (const tag of Object.values(tagList.tags)) {
+        for (const tag of Object.values(tagList.tags ?? {})) {
             if (seenTagNames.has(tag.name)) {
                 continue;
             }
@@ -164,6 +164,7 @@ function AddTagToMatchPage({route}: AddTagToMatchPageProps) {
                     }
                     footerContent={
                         <FormAlertWithSubmitButton
+                            sentryLabel={CONST.SENTRY_LABEL.WORKSPACE.RULES.TAG_TO_MATCH_SAVE}
                             buttonText={translate('common.save')}
                             isAlertVisible={false}
                             onSubmit={handleSave}

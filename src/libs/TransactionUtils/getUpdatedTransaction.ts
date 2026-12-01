@@ -26,12 +26,7 @@ import lodashDeepClone from 'lodash/cloneDeep';
 import lodashSet from 'lodash/set';
 
 import {isFailedScanAmountPlaceholder} from './amountUtils';
-import getDistanceInMeters from './getDistanceInMeters';
-// This cycle import is safe because this file was extracted from TransactionUtils/index.ts, which re-exports it.
-// The functions imported here are pure helpers that aren't called at initialization time.
-// eslint-disable-next-line import/no-cycle
 import {
-    getCategoryTaxDetails,
     getCurrency,
     hasAppliedCommuterExclusion,
     hasLocallyKnownDistance,
@@ -40,7 +35,9 @@ import {
     isManualDistanceRequest,
     isOdometerDistanceRequest,
     isScanRequest,
-} from './index';
+} from './fields';
+import getDistanceInMeters from './getDistanceInMeters';
+import {getCategoryTaxDetails} from './tax';
 
 function getClearedPendingFields(transactionChanges: TransactionChanges) {
     return {
@@ -100,8 +97,7 @@ function getDistanceMerchantForTransaction({
 }
 
 /**
- * Build the distance merchant string (e.g. "5.00 mi @ $0.70 / mi") for a recalculated distance, using the
- * imperative locale accessors the optimistic update paths below have to rely on.
+ * Build the distance merchant string (e.g. "5.00 mi @ $0.70 / mi") using the caller's translation function.
  */
 function getRecalculatedDistanceMerchant(
     transaction: OnyxEntry<Transaction>,
@@ -110,6 +106,7 @@ function getRecalculatedDistanceMerchant(
     rate: number | undefined,
     currency: string,
     getCurrencySymbol: CurrencyListActionsContextType['getCurrencySymbol'],
+    translate: LocaleContextProps['translate'],
     commuterExclusionData?: CommuterExclusionData | null,
 ): string {
     return getDistanceMerchantForTransaction({
@@ -118,7 +115,7 @@ function getRecalculatedDistanceMerchant(
         unit,
         rate,
         currency,
-        translate: translateLocal,
+        translate,
         getCurrencySymbol,
         commuterExclusionData,
     });
@@ -128,6 +125,7 @@ function getRecalculatedDistanceMerchant(
  * Given the edit made to the expense, return an updated transaction object.
  */
 function getUpdatedTransaction({
+    translate = translateLocal,
     transaction,
     transactionChanges,
     isFromExpenseReport,
@@ -140,6 +138,7 @@ function getUpdatedTransaction({
     getCurrencyDecimals,
     rules,
 }: {
+    translate?: LocaleContextProps['translate'];
     transaction: Transaction;
     transactionChanges: TransactionChanges;
     isFromExpenseReport: boolean;
@@ -149,9 +148,7 @@ function getUpdatedTransaction({
     isSplitTransaction?: boolean;
     personalPolicyOutputCurrency: string | undefined;
     getCurrencySymbol: CurrencyListActionsContextType['getCurrencySymbol'];
-
-    /** Only read when a split's category changes, which is the one case this resolves a tax rate for */
-    getCurrencyDecimals?: CurrencyListActionsContextType['getCurrencyDecimals'];
+    getCurrencyDecimals: CurrencyListActionsContextType['getCurrencyDecimals'];
 
     /** Expense default rules, which is where a category's tax rate lives */
     rules?: OnyxCollection<Rule>;
@@ -212,7 +209,7 @@ function getUpdatedTransaction({
             // The waypoints were changed, but there is no route – it is pending from the BE and we should mark the fields as pending
             updatedTransaction.amount = CONST.IOU.DEFAULT_AMOUNT;
             updatedTransaction.modifiedAmount = CONST.IOU.DEFAULT_AMOUNT;
-            updatedTransaction.modifiedMerchant = translateLocal('iou.fieldPending');
+            updatedTransaction.modifiedMerchant = translate('iou.fieldPending');
         } else if (transactionChanges.routes?.route0?.geometry?.coordinates) {
             const mileageRate = DistanceRequestUtils.getRate({transaction: updatedTransaction, policy, personalPolicyOutputCurrency});
             const {unit, rate} = mileageRate;
@@ -265,6 +262,7 @@ function getUpdatedTransaction({
                 rate,
                 updatedCurrency,
                 getCurrencySymbol,
+                translate,
                 DistanceRequestUtils.getCommuterExclusionDisplayData(commuterExclusionTransactionData?.customUnit, unit),
             );
 
@@ -376,6 +374,7 @@ function getUpdatedTransaction({
                 rate,
                 updatedCurrency,
                 getCurrencySymbol,
+                translate,
                 DistanceRequestUtils.getCommuterExclusionDisplayData(commuterExclusionTransactionData?.customUnit, unit),
             );
 
@@ -409,10 +408,10 @@ function getUpdatedTransaction({
     if (Object.hasOwn(transactionChanges, 'category') && typeof transactionChanges.category === 'string') {
         updatedTransaction.category = transactionChanges.category;
 
-        // A split draft gets no server response, so it sends the tax it holds and nothing recomputes it on the way.
-        // Every other expense has its category tax resolved by the confirmation page, which writes to the money
-        // request draft rather than to the split draft.
-        if (isSplitTransaction && getCurrencyDecimals) {
+        // On a server backed edit, clearing the category leaves the stored tax rate untouched, so predicting a
+        // change here only writes a rate that the response immediately overwrites. Split drafts have no such
+        // response and send whatever tax the draft holds, so they keep recalculating.
+        if (transactionChanges.category || isSplitTransaction) {
             const {categoryTaxCode, categoryTaxAmount, categoryTaxValue} = getCategoryTaxDetails(transactionChanges.category, transaction, policy, rules, getCurrencyDecimals);
             if (categoryTaxCode && categoryTaxAmount !== undefined && categoryTaxValue) {
                 updatedTransaction.taxCode = categoryTaxCode;
@@ -488,6 +487,7 @@ function getUpdatedTransaction({
             rate,
             updatedCurrency,
             getCurrencySymbol,
+            translate,
             DistanceRequestUtils.getCommuterExclusionDisplayData(commuterExclusionTransactionData?.customUnit, unit),
         );
 
@@ -556,6 +556,7 @@ function getUpdatedTransaction({
                 rate,
                 updatedCurrency,
                 getCurrencySymbol,
+                translate,
                 DistanceRequestUtils.getCommuterExclusionDisplayData(commuterExclusionTransactionData?.customUnit, unit),
             );
 
@@ -586,6 +587,17 @@ function getUpdatedTransaction({
         updatedTransaction.modifiedMerchant = transactionChanges.merchant;
         lodashSet(updatedTransaction, 'comment.customUnit.quantity', transactionChanges.quantity ?? updatedTransaction?.comment?.customUnit?.quantity);
         lodashSet(updatedTransaction, 'comment.customUnit.customUnitRateID', transactionChanges.customUnitRateID ?? updatedTransaction?.comment?.customUnit?.customUnitRateID);
+    }
+
+    // Only Search returns the workspace amount, so an edit that changes the amount, currency or report clears it until the next search
+    if (
+        updatedTransaction.amount !== transaction.amount ||
+        updatedTransaction.modifiedAmount !== transaction.modifiedAmount ||
+        updatedTransaction.currency !== transaction.currency ||
+        updatedTransaction.modifiedCurrency !== transaction.modifiedCurrency ||
+        updatedTransaction.reportID !== transaction.reportID
+    ) {
+        updatedTransaction.policyConvertedAmount = null;
     }
 
     updatedTransaction.pendingFields = {

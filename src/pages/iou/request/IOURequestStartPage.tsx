@@ -4,7 +4,6 @@ import CollapsibleHeaderOnKeyboardGroupMember from '@components/CollapsibleHeade
 import DragAndDropProvider from '@components/DragAndDrop/Provider';
 import FocusTrapContainerElement from '@components/FocusTrap/FocusTrapContainerElement';
 import HeaderWithBackButton from '@components/HeaderWithBackButton';
-import ParticipantPickerOverlayHost from '@components/ParticipantPicker/OverlayHost';
 import type {AnimatedTextInputRef} from '@components/RNTextInput';
 import ScreenWrapper from '@components/ScreenWrapper';
 import TabSelector from '@components/TabSelector/TabSelector';
@@ -54,6 +53,7 @@ import {IOURequestStepConfirmationContentWithWritableReportOrNotFound as IOURequ
 import IOURequestStepHours from './step/IOURequestStepHours';
 import IOURequestStepPerDiemWorkspace from './step/IOURequestStepPerDiemWorkspace';
 import IOURequestStepScan from './step/IOURequestStepScan';
+import {ReceiptCaptureProvider, useReceiptCaptureState} from './step/IOURequestStepScan/components/ReceiptCaptureContext';
 import IOURequestStepTimeWorkspace from './step/IOURequestStepTimeWorkspace';
 
 const tabNames = [CONST.TAB_REQUEST.MANUAL, CONST.TAB_REQUEST.SCAN, CONST.TAB_REQUEST.DISTANCE, CONST.TAB_REQUEST.PER_DIEM, CONST.TAB_REQUEST.TIME] as const;
@@ -67,9 +67,17 @@ type IOURequestStartPageProps = WithWritableReportOrNotFoundProps<typeof SCREENS
 const PER_DIEM_TAB_INDEX = 2;
 
 function CollapsibleTabSelector(props: TabSelectorProps) {
+    const styles = useThemeStyles();
+    const {isReceiptCaptureShown} = useReceiptCaptureState();
+
     return (
         <CollapsibleHeaderOnKeyboardGroupMember>
-            <TabSelector {...props} />
+            <View
+                style={isReceiptCaptureShown && styles.opacity0}
+                pointerEvents={isReceiptCaptureShown ? 'none' : 'auto'}
+            >
+                <TabSelector {...props} />
+            </View>
         </CollapsibleHeaderOnKeyboardGroupMember>
     );
 }
@@ -304,12 +312,7 @@ function IOURequestStartPage({
             >
                 {/* The confirmation screen is shown on the start page for the manual tab, so we do not want to disable the drag and drop provider in that case */}
                 <DragAndDropProvider isDisabled={selectedTab !== CONST.TAB_REQUEST.SCAN && selectedTab !== CONST.TAB_REQUEST.MANUAL}>
-                    {/*
-                        The embedded confirmation opens the participant picker, which on iOS is an overlay rather
-                        than a modal. Hosting it here is what lets the overlay cover this page's header and tab
-                        bar, instead of stopping at the top of the form it is declared in.
-                    */}
-                    <ParticipantPickerOverlayHost>
+                    <ReceiptCaptureProvider>
                         <CollapsibleHeaderOnKeyboardGroup>
                             <View style={styles.flex1}>
                                 <CollapsibleHeaderOnKeyboardGroupMember>
@@ -341,7 +344,6 @@ function IOURequestStartPage({
                                             {() => (
                                                 <TabScreenWithFocusTrapWrapper>
                                                     <IOURequestStepScan
-                                                        key={transactionRequestType}
                                                         route={route}
                                                         navigation={navigation}
                                                     />
@@ -413,7 +415,7 @@ function IOURequestStartPage({
                                 )}
                             </View>
                         </CollapsibleHeaderOnKeyboardGroup>
-                    </ParticipantPickerOverlayHost>
+                    </ReceiptCaptureProvider>
                 </DragAndDropProvider>
             </ScreenWrapper>
         </AccessOrNotFoundWrapper>

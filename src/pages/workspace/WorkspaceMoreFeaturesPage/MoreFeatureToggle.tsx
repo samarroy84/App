@@ -8,6 +8,7 @@ import ToggleSettingOptionRow from '@pages/workspace/workflows/ToggleSettingsOpt
 
 import type {Errors, PendingAction} from '@src/types/onyx/OnyxCommon';
 import type IconAsset from '@src/types/utils/IconAsset';
+import type {SentryLabel} from '@src/types/utils/SentryLabel';
 
 import React from 'react';
 import {View} from 'react-native';
@@ -29,7 +30,7 @@ type MoreFeatureToggleProps = {
     pendingAction?: PendingAction;
 
     /** Called when the user flips the switch. Receives the next enabled state. */
-    onToggle: (isEnabled: boolean) => void;
+    onToggle: (isEnabled: boolean) => void | Promise<void>;
 
     /**
      * Called when the row body (not the switch) is pressed. When provided the row renders as a clickable
@@ -48,9 +49,12 @@ type MoreFeatureToggleProps = {
 
     /** Called when the user dismisses the error message. */
     onCloseError?: () => void;
+
+    /** Sentry label of the feature's switch, from `CONST.SENTRY_LABEL.WORKSPACE.MORE_FEATURES`. */
+    switchSentryLabel: SentryLabel;
 };
 
-function MoreFeatureToggle({icon, title, subtitle, isActive, pendingAction, onToggle, onPress, disabled, disabledAction, errors, onCloseError}: MoreFeatureToggleProps) {
+function MoreFeatureToggle({icon, title, subtitle, isActive, pendingAction, onToggle, onPress, disabled, disabledAction, errors, onCloseError, switchSentryLabel}: MoreFeatureToggleProps) {
     const styles = useThemeStyles();
     const StyleUtils = useStyleUtils();
     const {shouldUseNarrowLayout} = useResponsiveLayout();
@@ -82,6 +86,7 @@ function MoreFeatureToggle({icon, title, subtitle, isActive, pendingAction, onTo
                         errors={errors}
                         onCloseError={onCloseError}
                         onPress={onPress}
+                        switchSentryLabel={switchSentryLabel}
                     />
                 </View>
             )}
